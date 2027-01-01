@@ -1,9 +1,38 @@
 # AI Registration Assistant 🤖
 
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Flask](https://img.shields.io/badge/flask-3.0%2B-black.svg)](https://flask.palletsprojects.com/)
+[![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](#-quickstart--installation)
+
+> A conversational assistant that guides a student through internship
+> registration end-to-end — greeting, FAQ answers, slot-filling for name,
+> email, field and experience, validation, confirmation — then stores the
+> record and exposes it in an admin dashboard.
+
 **Task ID:** AI-SS-001  
 **Student Code:** DAS010164  
 **Internship Program:** Free Online AI & Data Science Internship  
 **Official Task Link:** [Free AI & Data Science Internship Registration Assistant (AI-SS-001)](https://www.freeinternships.in/ai-data-science-internship/free-ai-data-science-internship-registration-assistant-ai-ss-001.php)
+
+---
+
+### At a glance
+
+| | |
+|---|---|
+| **Core stack** | Python 3.10+, NLTK (tokenize / stopwords / WordNet), scikit-learn (TF-IDF + LogisticRegression), Flask + vanilla HTML/CSS/JS |
+| **Dialog engine** | Explicit finite-state machine: `IDLE → AWAITING_NAME → AWAITING_EMAIL → AWAITING_FIELD → AWAITING_EXPERIENCE → CONFIRMATION` |
+| **Storage** | `registrations.json` (candidates) and `chat_logs.json` (last 1000 turns) — plain JSON, no database |
+| **Interfaces** | CLI (`python app.py`) and Web (`python web_app.py`) with `/admin` dashboard and CSV export |
+| **Tests** | `python test_assistant.py` — NLP, ML classification, validation, dialog flow, regressions, all Flask routes |
+| **State scope** | Per-session dict keyed by `session_id`; the web client generates a random id per browser tab |
+
+### Contents
+
+[Overview](#-project-overview) · [Features](#-features-implemented) ·
+[Architecture](#️-system-architecture) · [Project Structure](#-project-structure) ·
+[Quickstart](#-quickstart--installation) · [Sample Transcript](#-sample-interaction-transcript) ·
+[Web API](#-web-api) · [Evaluation Checklist](#-evaluation-checklist)
 
 ---
 
@@ -25,12 +54,15 @@ The project offers **both an interactive command-line interface (CLI)** and a **
   - **Name Extraction:** Uses conversational context parsing (e.g., `My name is [Name]`, `I am [Name]`) and capitalized string heuristics.
   - **Email Extraction:** RFC 5322 regex extraction with format validation.
   - **Field of Study Mapping:** Automatic normalization to standard domains (AI/ML, Data Science, Computer Science, IT, Electronics).
-  - **Experience Level Categorization:** Maps user experience into Beginner, Intermediate, or Advanced tiers.
+  - **Experience Level Categorization:** Maps user experience into Beginner, Intermediate, or Advanced tiers — free-text levels (`beginner`, `intermediate`, `advanced`) and numeric years (`0`, `1-2 years`, `3+`, `10+ years`) are both understood.
 - **Strict Validation Checks:** Ensures valid email syntax, non-empty realistic names, and proper field lengths before moving forward.
 - **Stateful Dialog Management (Finite State Machine):**
   - Non-blocking conversation flow (`IDLE` ➔ `AWAITING_NAME` ➔ `AWAITING_EMAIL` ➔ `AWAITING_FIELD` ➔ `AWAITING_EXPERIENCE` ➔ `CONFIRMATION`).
   - **Mid-Conversation FAQ Interruptions:** The bot answers questions like duration or certificates mid-dialog, then gently resumes the registration flow.
   - **Slot-Filling:** Automatically captures name or email if provided in the initial query.
+  - **Status Lookup:** `status for <email>` (or `check my status`) returns the stored registration for that email.
+  - **Clean Re-registration:** A finished registration clears the session profile, so a second applicant in the same session starts from a blank form instead of overwriting the previous record.
+  - **Filler Guards:** Conversational replies are rejected instead of stored — `"I want it"` / `"I love it"` no longer maps to Information Technology and `"I am ready"` is not accepted as a name; the bot simply asks again. Two-letter acronyms (`IT`, `CS`) are matched only when the whole answer is that acronym.
 - **Persistent Data Storage:** Stores registered candidate records in `registrations.json`.
 
 ### ⭐ Bonus Features
@@ -123,7 +155,9 @@ pip install -r requirements.txt
 ```
 
 ### 3. Run Automated Tests
-Verify all NLP, ML classification, entity validation, and dialog transitions:
+Verify NLP preprocessing, ML intent classification, entity validation, dialog
+transitions, regression cases (numeric experience parsing, status intent,
+same-session re-registration) and all Flask routes:
 ```bash
 python test_assistant.py
 ```
@@ -185,6 +219,26 @@ Your candidate profile has been securely saved to the database. Feel free to ask
 
 ---
 
+## 🌐 Web API
+
+Every route is also exercised by `test_assistant.py` via Flask's test client.
+
+| Method | Route | Purpose | Notes |
+|---|---|---|---|
+| `GET` | `/` | Chat UI | Renders `templates/index.html`; generates a random `session_id` per page load |
+| `POST` | `/api/chat` | Send one user message | JSON body `{ "message": str, "session_id": str }`; returns `{ response, intent, confidence, sentiment, state, user_data, is_completed }`; `400` if `message` is empty |
+| `POST` | `/api/reset` | Clear a session | JSON body `{ "session_id": str }`; returns `{ "status": "reset" }` |
+| `GET` | `/admin` | Admin dashboard | Renders `templates/admin.html` with live analytics |
+| `GET` | `/api/analytics` | Analytics as JSON | Totals, field/experience/sentiment distributions, recent registrations and logs |
+| `GET` | `/api/export-csv` | Download all registrations | `text/csv` attachment `internship_registrations.csv` |
+
+```bash
+# Example: talk to the assistant over HTTP
+curl -s -X POST http://127.0.0.1:5000/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"I want to register","session_id":"demo"}'
+```
+
 ## 📋 Evaluation Checklist
 
 - [x] Python 3.10+ implementation
@@ -199,3 +253,26 @@ Your candidate profile has been securely saved to the database. Feel free to ask
 - [x] Admin Dashboard & Analytics (`/admin`)
 - [x] Comprehensive Report (`REPORT.md`)
 - [x] Submission Guide with Blog Post & Video Demo Script (`SUBMISSION_GUIDE.md`)
+
+---
+
+## ⚠️ Known Limits & Notes
+
+- **NLTK data on first run:** `app.py` attempts `nltk.download()` for `punkt`,
+  `punkt_tab`, `stopwords` and `wordnet`. On an offline machine the first run
+  will be slower or the preprocessor falls back to regex tokenization.
+- **JSON storage is single-process:** `registrations.json` and
+  `chat_logs.json` are read-modify-written on each turn, which is fine for a
+  demo/teaching project but should be replaced by a database before any
+  concurrent or multi-user deployment.
+- **No authentication:** the admin dashboard and CSV export are open. Do not
+  expose the app publicly without adding auth.
+- **Sessions live in memory:** restarting the server clears in-progress
+  conversations (completed registrations are persisted).
+- **Intent confidence:** the ML classifier thresholds at `0.28`; below that the
+  turn is treated as `unknown` and the bot re-prompts.
+
+## 📄 License
+
+Released for educational and internship-submission use. See the repository
+owner for reuse permissions.

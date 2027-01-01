@@ -226,16 +226,33 @@ class RegistrationAssistant:
         match = re.search(r"(?:my name is|i am|i'm|call me|this is)\s+([a-zA-Z\s\.\-]{2,40})", text, re.IGNORECASE)
         if match:
             candidate = match.group(1).strip()
-            if self.validate_name(candidate):
+            if self.validate_name(candidate) and not self._is_filler_reply(candidate):
                 return candidate.title()
 
-        # If text is already a clean 1-4 word alphabetic string
+        # If text is already a clean 1-4 word alphabetic string. Reject
+        # filler answers ("I am ready", "not sure") so they are re-prompted
+        # rather than stored as a candidate's name.
         clean_text = text.strip()
-        if re.match(r"^[a-zA-Z\s\.\-]{2,40}$", clean_text) and not any(kw in clean_text.lower() for kw in ["hi", "hello", "register", "help", "duration", "stipend"]):
+        if re.match(r"^[a-zA-Z\s\.\-]{2,40}$", clean_text) and not any(
+            kw in clean_text.lower()
+            for kw in ["hi", "hello", "register", "help", "duration", "stipend"]
+        ):
             words = clean_text.split()
-            if 1 <= len(words) <= 4:
+            if 1 <= len(words) <= 4 and not self._is_filler_reply(clean_text):
                 return clean_text.title()
         return None
+
+    # Answers that look like a name but are conversational filler.
+    _FILLER_WORDS = {
+        "i", "am", "im", "i'm", "ready", "not", "sure", "no", "yes", "maybe",
+        "unknown", "idk", "dont", "don't", "know", "please", "thanks", "ok",
+        "okay", "fine", "good", "help", "register", "skip",
+    }
+
+    def _is_filler_reply(self, candidate):
+        """True when the text is filler rather than a real name."""
+        words = [w for w in re.split(r"\s+", candidate.strip().lower()) if w]
+        return any(w in self._FILLER_WORDS for w in words)
 
     def validate_name(self, name):
         """Validates that a name contains valid alphabetic characters and realistic length."""
@@ -278,27 +295,74 @@ class RegistrationAssistant:
             ("Mechanical & Civil Engineering", ["mechanical", "civil", "robotics"])
         ]
         text_lower = text.lower()
+
+        # Word aliases only; short acronyms like "it"/"cs" are matched
+        # separately and only when the message is essentially just that
+        # acronym, so "I want it" is not read as Information Technology.
         for formal_name, aliases in fields_catalog:
             for alias in aliases:
+                if len(alias) <= 2:
+                    continue
                 if re.search(rf"\b{re.escape(alias)}\b", text_lower):
                     return formal_name
 
-        # If user typed a custom field with realistic length
+        # A short message that is only CSE / CS / IT / AI / ML / ECE / EEE.
+        stripped = re.sub(r"[^a-z]", "", text_lower)
+        if len(stripped.split()) == 1 and re.fullmatch(
+            r"(cse|cs|it|aiml|ai|ml|ece|eee)", stripped
+        ):
+            for formal_name, aliases in fields_catalog:
+                if stripped in aliases:
+                    return formal_name
+
+        # If user typed a custom field with realistic length. Reject
+        # conversational sentences ("I don't know", "I love it") so they are
+        # asked again instead of being stored as a field of study.
         clean = text.strip()
-        if 2 <= len(clean) <= 60 and not re.search(r"[<>{}\$]", clean):
-            return clean.title()
-        return None
+        if not (2 <= len(clean) <= 60) or re.search(r"[<>{}\$]", clean):
+            return None
+        words = clean.split()
+        if len(words) > 4 or re.match(r"^(i|i'm|im|idk|dont|don't|no|not|nothing)\b", clean.lower()):
+            return None
+        return clean.title()
 
     def extract_experience(self, text):
         """Maps user experience level to Beginner, Intermediate, or Advanced."""
         text_lower = text.lower()
-        if any(w in text_lower for w in ["beginner", "fresher", "newbie", "basic", "learning", "starter", "novice", "0"]):
-            return "Beginner (0-1 yrs)"
-        elif any(w in text_lower for w in ["intermediate", "moderate", "medium", "some experience", "1-2", "2 years"]):
-            return "Intermediate (1-2 yrs)"
-        elif any(w in text_lower for w in ["advanced", "expert", "senior", "pro", "proficient", "3+"]):
+
+        # Explicit level words first (most reliable signal).
+        if any(w in text_lower for w in ["advanced", "expert", "senior", "proficient"]):
             return "Advanced (2+ yrs)"
-        
+        if any(w in text_lower for w in ["beginner", "fresher", "newbie", "novice", "starter"]):
+            return "Beginner (0-1 yrs)"
+        if any(w in text_lower for w in ["intermediate", "moderate", "medium", "some experience"]):
+            return "Intermediate (1-2 yrs)"
+
+        # "0 experience" / "no experience" without the word "years".
+        if re.search(r"\b(?:no|zero|0)\s*(?:years?\s*)?(?:of\s*)?experience\b", text_lower):
+            return "Beginner (0-1 yrs)"
+
+        # Numeric years of experience, matched as whole numbers so that
+        # "10+ years" is not read as "0" and routed to Beginner.
+        range_match = re.search(r"\b(\d+)\s*(?:-|to)\s*(\d+)\s*(?:\+)?\s*(?:years?|yrs?)\b", text_lower)
+        if range_match:
+            years = int(range_match.group(2))
+        else:
+            years_match = re.search(r"\b(\d+)\s*(?:\+|plus)?\s*(?:years?|yrs?)\b", text_lower)
+            if years_match:
+                years = int(years_match.group(1))
+            elif re.search(r"\b(basic|learning)\b", text_lower):
+                years = 0
+            else:
+                years = None
+
+        if years is not None:
+            if years >= 3:
+                return "Advanced (2+ yrs)"
+            if years >= 1:
+                return "Intermediate (1-2 yrs)"
+            return "Beginner (0-1 yrs)"
+
         # Clean fallback text
         clean = text.strip()
         if 2 <= len(clean) <= 40:
@@ -344,6 +408,7 @@ class RegistrationAssistant:
 
         response = ""
         is_completed = False
+        completed_data = None
 
         # Check for immediate exit / cancellation request
         if intent == "bye" or user_input.lower() in ["exit", "quit", "cancel"]:
@@ -477,20 +542,32 @@ class RegistrationAssistant:
             user_data["registered_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             # Save persistent record
-            self.save_registration(user_data)
+            completed_data = dict(user_data)
+            self.save_registration(completed_data)
             is_completed = True
             session["state"] = "IDLE"
 
             response = (
-                f"🎉 Congratulations, {user_data['name']}! Your internship registration is confirmed!\n\n"
+                f"🎉 Congratulations, {completed_data['name']}! Your internship registration is confirmed!\n\n"
                 f"📋 Registration Summary:\n"
-                f"• Name: {user_data['name']}\n"
-                f"• Email: {user_data['email']}\n"
-                f"• Field: {user_data['field']}\n"
-                f"• Experience: {user_data['experience']}\n"
-                f"• Timestamp: {user_data['registered_at']}\n\n"
+                f"• Name: {completed_data['name']}\n"
+                f"• Email: {completed_data['email']}\n"
+                f"• Field: {completed_data['field']}\n"
+                f"• Experience: {completed_data['experience']}\n"
+                f"• Timestamp: {completed_data['registered_at']}\n\n"
                 f"Your candidate profile has been securely saved to the database. Feel free to ask any other questions or type 'help'."
             )
+
+            # Clear the session profile so a second registration in the same
+            # session starts from a blank form instead of reusing (and
+            # overwriting) the previous applicant's details.
+            session["data"] = {
+                "name": None,
+                "email": None,
+                "field": None,
+                "experience": None,
+                "registered_at": None,
+            }
 
         # Log conversation turn for analytics
         self.log_interaction(session_id, user_input, response, intent, confidence, sentiment)
@@ -501,7 +578,7 @@ class RegistrationAssistant:
             "confidence": confidence,
             "sentiment": sentiment,
             "state": session["state"],
-            "user_data": user_data,
+            "user_data": completed_data if is_completed else user_data,
             "is_completed": is_completed
         }
 

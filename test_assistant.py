@@ -105,6 +105,84 @@ def test_conversational_dialog_flow():
     if os.path.exists("test_logs.json"):
         os.remove("test_logs.json")
 
+def test_regressions():
+    """Regression tests for experience parsing, status lookup, and re-registration."""
+    bot = RegistrationAssistant(registrations_file="test_reg_regressions.json", logs_file="test_logs_regressions.json")
+    print("\nTesting Regression Fixes...")
+
+    # Numeric experience must not be matched as a raw substring.
+    assert bot.extract_experience("I have 10+ years of experience") == "Advanced (2+ yrs)"
+    assert bot.extract_experience("3 years") == "Advanced (2+ yrs)"
+    assert bot.extract_experience("2 years") == "Intermediate (1-2 yrs)"
+    assert bot.extract_experience("1-2 years") == "Intermediate (1-2 yrs)"
+    assert bot.extract_experience("0 experience") == "Beginner (0-1 yrs)"
+    assert bot.extract_experience("Complete beginner") == "Beginner (0-1 yrs)"
+    print("  [OK] Experience parsing handles numeric years correctly.")
+
+    # "status for <email>" used to fall through to unknown.
+    intent, _ = bot.classify_intent("status for student@example.com")
+    assert intent == "status", intent
+    intent, _ = bot.classify_intent("check my status")
+    assert intent == "status", intent
+    print("  [OK] Status intent is reachable from natural phrasing.")
+
+    # A second registration in the SAME session must start blank.
+    session_id = "regression_user"
+    for msg in ["I want to register", "My name is Alice Smith", "alice@example.com",
+                "Data Science", "Advanced"]:
+        res = bot.process_message(msg, session_id)
+    assert res["is_completed"] is True
+    assert res["user_data"]["email"] == "alice@example.com"
+    assert res["user_data"]["experience"] == "Advanced (2+ yrs)"
+
+    second = bot.process_message("I want to register", session_id)
+    assert second["state"] == "AWAITING_NAME", second["state"]
+    assert second["user_data"]["name"] is None
+    assert second["user_data"]["email"] is None
+    assert "Alice Smith" not in second["response"]
+    print("  [OK] Re-registration in the same session starts from a blank form.")
+
+    for path in ("test_reg_regressions.json", "test_logs_regressions.json"):
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def test_field_and_name_guards():
+    """Conversational filler must not be stored as a field of study or a name."""
+    bot = RegistrationAssistant(registrations_file="test_reg_field.json", logs_file="test_logs_field.json")
+    print("\nTesting Field / Name False-Positive Guards...")
+
+    # short acronym "it" inside a sentence used to map to Information Technology
+    assert bot.extract_field("I want it") is None
+    assert bot.extract_field("I love it") is None
+    assert bot.extract_field("I don't know") is None
+    assert bot.extract_field("not sure") is None
+    assert bot.extract_field("Data Science") == "Data Science & Analytics"
+    assert bot.extract_field("Computer Science") == "Computer Science & Engineering"
+    print("  [OK] Sentence filler rejected; real fields still recognised.")
+
+    # acronym-only answers still work (existing behaviour)
+    assert bot.extract_field("IT") == "Information Technology"
+    assert bot.extract_field("CSE") == "Computer Science & Engineering"
+    print("  [OK] Acronym-only answers still map to a track.")
+
+    assert bot.extract_name("I am ready") is None
+    assert bot.extract_name("My name is Pranav Bhargav") == "Pranav Bhargav"
+    print("  [OK] Name extraction ignores filler replies.")
+
+    # A full session that first answers with filler is re-prompted, then succeeds.
+    sid = "guard_user"
+    bot.process_message("I want to register", sid)
+    r_bad = bot.process_message("I don't know", sid)
+    assert r_bad["state"] == "AWAITING_NAME", r_bad["state"]
+    r_ok = bot.process_message("Asha Rao", sid)
+    assert r_ok["state"] == "AWAITING_EMAIL", r_ok["state"]
+    print("  [OK] Filler name is re-prompted instead of stored.")
+
+    for path in ("test_reg_field.json", "test_logs_field.json"):
+        if os.path.exists(path):
+            os.remove(path)
+
 def test_web_routes():
     from web_app import app
     print("\nTesting Flask Web Server Endpoints & Admin Dashboard...")
@@ -131,6 +209,8 @@ if __name__ == "__main__":
     test_nlp_and_ml()
     test_entity_validation()
     test_conversational_dialog_flow()
+    test_regressions()
+    test_field_and_name_guards()
     test_web_routes()
     print("\n==========================================")
     print("ALL TESTS PASSED WITH 100% SUCCESS!")
