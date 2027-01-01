@@ -25,12 +25,14 @@ The project offers **both an interactive command-line interface (CLI)** and a **
   - **Name Extraction:** Uses conversational context parsing (e.g., `My name is [Name]`, `I am [Name]`) and capitalized string heuristics.
   - **Email Extraction:** RFC 5322 regex extraction with format validation.
   - **Field of Study Mapping:** Automatic normalization to standard domains (AI/ML, Data Science, Computer Science, IT, Electronics).
-  - **Experience Level Categorization:** Maps user experience into Beginner, Intermediate, or Advanced tiers.
+  - **Experience Level Categorization:** Maps user experience into Beginner, Intermediate, or Advanced tiers — free-text levels (`beginner`, `intermediate`, `advanced`) and numeric years (`0`, `1-2 years`, `3+`, `10+ years`) are both understood.
 - **Strict Validation Checks:** Ensures valid email syntax, non-empty realistic names, and proper field lengths before moving forward.
 - **Stateful Dialog Management (Finite State Machine):**
   - Non-blocking conversation flow (`IDLE` ➔ `AWAITING_NAME` ➔ `AWAITING_EMAIL` ➔ `AWAITING_FIELD` ➔ `AWAITING_EXPERIENCE` ➔ `CONFIRMATION`).
   - **Mid-Conversation FAQ Interruptions:** The bot answers questions like duration or certificates mid-dialog, then gently resumes the registration flow.
   - **Slot-Filling:** Automatically captures name or email if provided in the initial query.
+  - **Status Lookup:** `status for <email>` (or `check my status`) returns the stored registration for that email.
+  - **Clean Re-registration:** A finished registration clears the session profile, so a second applicant in the same session starts from a blank form instead of overwriting the previous record.
 - **Persistent Data Storage:** Stores registered candidate records in `registrations.json`.
 
 ### ⭐ Bonus Features
@@ -123,7 +125,9 @@ pip install -r requirements.txt
 ```
 
 ### 3. Run Automated Tests
-Verify all NLP, ML classification, entity validation, and dialog transitions:
+Verify NLP preprocessing, ML intent classification, entity validation, dialog
+transitions, regression cases (numeric experience parsing, status intent,
+same-session re-registration) and all Flask routes:
 ```bash
 python test_assistant.py
 ```
