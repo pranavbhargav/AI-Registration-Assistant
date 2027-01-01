@@ -292,13 +292,40 @@ class RegistrationAssistant:
     def extract_experience(self, text):
         """Maps user experience level to Beginner, Intermediate, or Advanced."""
         text_lower = text.lower()
-        if any(w in text_lower for w in ["beginner", "fresher", "newbie", "basic", "learning", "starter", "novice", "0"]):
-            return "Beginner (0-1 yrs)"
-        elif any(w in text_lower for w in ["intermediate", "moderate", "medium", "some experience", "1-2", "2 years"]):
-            return "Intermediate (1-2 yrs)"
-        elif any(w in text_lower for w in ["advanced", "expert", "senior", "pro", "proficient", "3+"]):
+
+        # Explicit level words first (most reliable signal).
+        if any(w in text_lower for w in ["advanced", "expert", "senior", "proficient"]):
             return "Advanced (2+ yrs)"
-        
+        if any(w in text_lower for w in ["beginner", "fresher", "newbie", "novice", "starter"]):
+            return "Beginner (0-1 yrs)"
+        if any(w in text_lower for w in ["intermediate", "moderate", "medium", "some experience"]):
+            return "Intermediate (1-2 yrs)"
+
+        # "0 experience" / "no experience" without the word "years".
+        if re.search(r"\b(?:no|zero|0)\s*(?:years?\s*)?(?:of\s*)?experience\b", text_lower):
+            return "Beginner (0-1 yrs)"
+
+        # Numeric years of experience, matched as whole numbers so that
+        # "10+ years" is not read as "0" and routed to Beginner.
+        range_match = re.search(r"\b(\d+)\s*(?:-|to)\s*(\d+)\s*(?:\+)?\s*(?:years?|yrs?)\b", text_lower)
+        if range_match:
+            years = int(range_match.group(2))
+        else:
+            years_match = re.search(r"\b(\d+)\s*(?:\+|plus)?\s*(?:years?|yrs?)\b", text_lower)
+            if years_match:
+                years = int(years_match.group(1))
+            elif re.search(r"\b(basic|learning)\b", text_lower):
+                years = 0
+            else:
+                years = None
+
+        if years is not None:
+            if years >= 3:
+                return "Advanced (2+ yrs)"
+            if years >= 1:
+                return "Intermediate (1-2 yrs)"
+            return "Beginner (0-1 yrs)"
+
         # Clean fallback text
         clean = text.strip()
         if 2 <= len(clean) <= 40:
@@ -344,6 +371,7 @@ class RegistrationAssistant:
 
         response = ""
         is_completed = False
+        completed_data = None
 
         # Check for immediate exit / cancellation request
         if intent == "bye" or user_input.lower() in ["exit", "quit", "cancel"]:
@@ -477,20 +505,32 @@ class RegistrationAssistant:
             user_data["registered_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             # Save persistent record
-            self.save_registration(user_data)
+            completed_data = dict(user_data)
+            self.save_registration(completed_data)
             is_completed = True
             session["state"] = "IDLE"
 
             response = (
-                f"🎉 Congratulations, {user_data['name']}! Your internship registration is confirmed!\n\n"
+                f"🎉 Congratulations, {completed_data['name']}! Your internship registration is confirmed!\n\n"
                 f"📋 Registration Summary:\n"
-                f"• Name: {user_data['name']}\n"
-                f"• Email: {user_data['email']}\n"
-                f"• Field: {user_data['field']}\n"
-                f"• Experience: {user_data['experience']}\n"
-                f"• Timestamp: {user_data['registered_at']}\n\n"
+                f"• Name: {completed_data['name']}\n"
+                f"• Email: {completed_data['email']}\n"
+                f"• Field: {completed_data['field']}\n"
+                f"• Experience: {completed_data['experience']}\n"
+                f"• Timestamp: {completed_data['registered_at']}\n\n"
                 f"Your candidate profile has been securely saved to the database. Feel free to ask any other questions or type 'help'."
             )
+
+            # Clear the session profile so a second registration in the same
+            # session starts from a blank form instead of reusing (and
+            # overwriting) the previous applicant's details.
+            session["data"] = {
+                "name": None,
+                "email": None,
+                "field": None,
+                "experience": None,
+                "registered_at": None,
+            }
 
         # Log conversation turn for analytics
         self.log_interaction(session_id, user_input, response, intent, confidence, sentiment)
@@ -501,7 +541,7 @@ class RegistrationAssistant:
             "confidence": confidence,
             "sentiment": sentiment,
             "state": session["state"],
-            "user_data": user_data,
+            "user_data": completed_data if is_completed else user_data,
             "is_completed": is_completed
         }
 
