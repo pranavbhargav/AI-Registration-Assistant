@@ -3,6 +3,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Flask](https://img.shields.io/badge/flask-3.0%2B-black.svg)](https://flask.palletsprojects.com/)
 [![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](#-quickstart--installation)
+[![Tests](https://github.com/pranavbhargav/AI-Registration-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/pranavbhargav/AI-Registration-Assistant/actions/workflows/ci.yml)
 
 > A conversational assistant that guides a student through internship
 > registration end-to-end — greeting, FAQ answers, slot-filling for name,
