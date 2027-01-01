@@ -62,6 +62,7 @@ The project offers **both an interactive command-line interface (CLI)** and a **
   - **Slot-Filling:** Automatically captures name or email if provided in the initial query.
   - **Status Lookup:** `status for <email>` (or `check my status`) returns the stored registration for that email.
   - **Clean Re-registration:** A finished registration clears the session profile, so a second applicant in the same session starts from a blank form instead of overwriting the previous record.
+  - **Filler Guards:** Conversational replies are rejected instead of stored — `"I want it"` / `"I love it"` no longer maps to Information Technology and `"I am ready"` is not accepted as a name; the bot simply asks again. Two-letter acronyms (`IT`, `CS`) are matched only when the whole answer is that acronym.
 - **Persistent Data Storage:** Stores registered candidate records in `registrations.json`.
 
 ### ⭐ Bonus Features

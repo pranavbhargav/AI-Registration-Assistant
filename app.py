@@ -226,16 +226,33 @@ class RegistrationAssistant:
         match = re.search(r"(?:my name is|i am|i'm|call me|this is)\s+([a-zA-Z\s\.\-]{2,40})", text, re.IGNORECASE)
         if match:
             candidate = match.group(1).strip()
-            if self.validate_name(candidate):
+            if self.validate_name(candidate) and not self._is_filler_reply(candidate):
                 return candidate.title()
 
-        # If text is already a clean 1-4 word alphabetic string
+        # If text is already a clean 1-4 word alphabetic string. Reject
+        # filler answers ("I am ready", "not sure") so they are re-prompted
+        # rather than stored as a candidate's name.
         clean_text = text.strip()
-        if re.match(r"^[a-zA-Z\s\.\-]{2,40}$", clean_text) and not any(kw in clean_text.lower() for kw in ["hi", "hello", "register", "help", "duration", "stipend"]):
+        if re.match(r"^[a-zA-Z\s\.\-]{2,40}$", clean_text) and not any(
+            kw in clean_text.lower()
+            for kw in ["hi", "hello", "register", "help", "duration", "stipend"]
+        ):
             words = clean_text.split()
-            if 1 <= len(words) <= 4:
+            if 1 <= len(words) <= 4 and not self._is_filler_reply(clean_text):
                 return clean_text.title()
         return None
+
+    # Answers that look like a name but are conversational filler.
+    _FILLER_WORDS = {
+        "i", "am", "im", "i'm", "ready", "not", "sure", "no", "yes", "maybe",
+        "unknown", "idk", "dont", "don't", "know", "please", "thanks", "ok",
+        "okay", "fine", "good", "help", "register", "skip",
+    }
+
+    def _is_filler_reply(self, candidate):
+        """True when the text is filler rather than a real name."""
+        words = [w for w in re.split(r"\s+", candidate.strip().lower()) if w]
+        return any(w in self._FILLER_WORDS for w in words)
 
     def validate_name(self, name):
         """Validates that a name contains valid alphabetic characters and realistic length."""
@@ -278,16 +295,36 @@ class RegistrationAssistant:
             ("Mechanical & Civil Engineering", ["mechanical", "civil", "robotics"])
         ]
         text_lower = text.lower()
+
+        # Word aliases only; short acronyms like "it"/"cs" are matched
+        # separately and only when the message is essentially just that
+        # acronym, so "I want it" is not read as Information Technology.
         for formal_name, aliases in fields_catalog:
             for alias in aliases:
+                if len(alias) <= 2:
+                    continue
                 if re.search(rf"\b{re.escape(alias)}\b", text_lower):
                     return formal_name
 
-        # If user typed a custom field with realistic length
+        # A short message that is only CSE / CS / IT / AI / ML / ECE / EEE.
+        stripped = re.sub(r"[^a-z]", "", text_lower)
+        if len(stripped.split()) == 1 and re.fullmatch(
+            r"(cse|cs|it|aiml|ai|ml|ece|eee)", stripped
+        ):
+            for formal_name, aliases in fields_catalog:
+                if stripped in aliases:
+                    return formal_name
+
+        # If user typed a custom field with realistic length. Reject
+        # conversational sentences ("I don't know", "I love it") so they are
+        # asked again instead of being stored as a field of study.
         clean = text.strip()
-        if 2 <= len(clean) <= 60 and not re.search(r"[<>{}\$]", clean):
-            return clean.title()
-        return None
+        if not (2 <= len(clean) <= 60) or re.search(r"[<>{}\$]", clean):
+            return None
+        words = clean.split()
+        if len(words) > 4 or re.match(r"^(i|i'm|im|idk|dont|don't|no|not|nothing)\b", clean.lower()):
+            return None
+        return clean.title()
 
     def extract_experience(self, text):
         """Maps user experience level to Beginner, Intermediate, or Advanced."""
